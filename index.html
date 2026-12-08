@@ -685,6 +685,17 @@
   <!-- ===================================================================== -->
   <!-- FIREBASE REAL-TIME CLOUD SYNC MODULE (MULTI-DEVICE ROOM ENGINE)       -->
   <!-- ===================================================================== -->
+  <script>
+    window.LNT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyD6E0dN4VmwI8WdFFr38_4Z9BQj2ssuNis",
+      authDomain: "lnt-cricket-scoresheet.firebaseapp.com",
+      projectId: "lnt-cricket-scoresheet",
+      storageBucket: "lnt-cricket-scoresheet.firebasestorage.app",
+      messagingSenderId: "279024033954",
+      appId: "1:279024033954:web:770c7f6cab965e0ddcb7fb",
+      measurementId: "G-7DC8S9CYM2"
+    };
+  </script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -702,11 +713,17 @@
 
     async function initCloudSync() {
       try {
-        if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+        let firebaseConfig = null;
+        if (window.LNT_FIREBASE_CONFIG && window.LNT_FIREBASE_CONFIG.apiKey) {
+          firebaseConfig = window.LNT_FIREBASE_CONFIG;
+        } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+          firebaseConfig = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+        }
+
+        if (!firebaseConfig || !firebaseConfig.apiKey) {
           window.updateSyncIndicator('offline', 'Offline Local Mode');
           return;
         }
-        const firebaseConfig = JSON.parse(__firebase_config);
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
