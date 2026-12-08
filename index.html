@@ -744,8 +744,9 @@
         }
       } catch (err) {
         console.warn('Cloud sync unavailable, using local storage:', err);
+        const reason = err && err.code ? ` (${err.code})` : '';
         if (window.updateSyncIndicator) {
-          window.updateSyncIndicator('offline', 'Local Mode (Offline)');
+          window.updateSyncIndicator('offline', `Local Mode${reason}`, err && err.message ? err.message.slice(0, 60) : '');
         }
       }
     }
@@ -829,7 +830,8 @@
         },
         (error) => {
           console.error('Firestore listener error:', error);
-          window.updateSyncIndicator('offline', `Sync Paused (${code})`);
+          const errCode = error && error.code ? ` • ${error.code}` : '';
+          window.updateSyncIndicator('offline', `Sync Paused (${code})${errCode}`, error && error.message ? error.message.slice(0, 60) : '');
         }
       );
     };
@@ -853,7 +855,8 @@
         });
       } catch (err) {
         console.error('Cloud push failed:', err);
-        window.updateSyncIndicator('offline', 'Sync Retry Pending...');
+        const errCode = err && err.code ? ` (${err.code})` : '';
+        window.updateSyncIndicator('offline', `Sync Failed${errCode}`, err && err.message ? err.message.slice(0, 60) : '');
       }
     };
 
