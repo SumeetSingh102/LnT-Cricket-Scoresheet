@@ -16,39 +16,39 @@
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'sans-serif'],
-            display: ['Oswald', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
-          },
-          colors: {
-            stadium: {
-              950: '#0F172A',
-              900: '#1E293B',
-              800: '#334155',
-              700: '#475569',
-              100: '#EAF3EE',
-              50:  '#F4F7F5',
-            },
-            turf: {
-              700: '#0F5132',
-              600: '#15803D',
-              500: '#198754',
-              400: '#22C55E',
-              100: '#DCFCE7',
-            },
-            leather: {
-              700: '#991B1B',
-              600: '#C81E1E',
-              500: '#DC2626',
-              100: '#FEE2E2',
-            },
-            trophy: {
-              700: '#B45309',
-              600: '#D97706',
-              500: '#F59E0B',
-              100: '#FEF3C7',
-            }
+        if (!firebaseConfig || !firebaseConfig.apiKey) {
+          window.updateSyncIndicator('offline', 'Offline Local Mode');
+          return;
+        }
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        window.__cloudSync.db = db;
+
+        let signedInUser = null;
+        try {
+          const auth = getAuth(app);
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(auth);
           }
+          window.__cloudSync.auth = auth;
+          signedInUser = auth.currentUser;
+        } catch (authErr) {
+          console.warn('Auth sign-in skipped/failed, attempting direct Firestore sync:', authErr);
+        }
+
+        window.__cloudSync.user = signedInUser || { uid: 'guest-scorer' };
+        window.__cloudSync.enabled = true;
+
+        if (window.subscribeToRoom) {
+          window.subscribeToRoom(window.currentRoomCode, false);
+        }
+      } catch (err) {
+        console.warn('Cloud sync unavailable, using local storage:', err);
+        const reason = err && err.code ? ` (${err.code})` : '';
+        if (window.updateSyncIndicator) {
+          window.updateSyncIndicator('offline', `Local Mode${reason}`, err && err.message ? err.message.slice(0, 60) : '');
         }
       }
     }
@@ -686,6 +686,8 @@
   <!-- FIREBASE REAL-TIME CLOUD SYNC MODULE (MULTI-DEVICE ROOM ENGINE)       -->
   <!-- ===================================================================== -->
   <script>
+    // Replace these values with the exact web app config from Firebase Console:
+    // Project Settings (gear icon) -> General -> Your apps -> Web app -> SDK setup and configuration
     window.LNT_FIREBASE_CONFIG = {
       apiKey: "AIzaSyD6E0dN4VmwI8WdFFr38_4Z9BQj2ssuNis",
       authDomain: "lnt-cricket-scoresheet.firebaseapp.com",
@@ -712,6 +714,10 @@
     };
 
     async function initCloudSync() {
+      let db = null;
+      let authErrorCode = '';
+      let authErrorMsg = '';
+
       try {
         let firebaseConfig = null;
         if (window.LNT_FIREBASE_CONFIG && window.LNT_FIREBASE_CONFIG.apiKey) {
@@ -720,23 +726,29 @@
           firebaseConfig = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
         }
 
-        if (!firebaseConfig || !firebaseConfig.apiKey) {
+        if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.projectId) {
           window.updateSyncIndicator('offline', 'Offline Local Mode');
           return;
         }
+
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         const db = getFirestore(app);
 
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
+        try {
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(auth);
+          }
+          window.__cloudSync.user = auth.currentUser;
+        } catch (authErr) {
+          console.warn('Anonymous auth failed, trying direct Firestore access:', authErr);
+          window.__cloudSync.user = { uid: 'guest-scorer' };
         }
 
         window.__cloudSync.db = db;
         window.__cloudSync.auth = auth;
-        window.__cloudSync.user = auth.currentUser;
         window.__cloudSync.enabled = true;
 
         if (window.subscribeToRoom) {
@@ -744,9 +756,11 @@
         }
       } catch (err) {
         console.warn('Cloud sync unavailable, using local storage:', err);
-        const reason = err && err.code ? ` (${err.code})` : '';
+        const code = (err && err.code) || authErrorCode;
+        const msg = (err && err.message ? err.message.slice(0, 60) : '') || authErrorMsg;
+        const reason = code ? ` (${code})` : '';
         if (window.updateSyncIndicator) {
-          window.updateSyncIndicator('offline', `Local Mode${reason}`, err && err.message ? err.message.slice(0, 60) : '');
+          window.updateSyncIndicator('offline', `Local Mode${reason}`, msg);
         }
       }
     }
@@ -758,7 +772,7 @@
       const inputEl = document.getElementById('room-code-input');
       if (inputEl) inputEl.value = code;
 
-      if (!window.__cloudSync.enabled || !window.__cloudSync.user || !window.__cloudSync.db) {
+      if (!window.__cloudSync.enabled || !window.__cloudSync.db) {
         window.state = window.loadLocalState(code);
         window.renderAll();
         window.updateSyncIndicator('offline', `Local Room: ${code}`);
@@ -788,7 +802,7 @@
           // Initialize room in cloud with current or fresh state
           const initialPayload = isUserInitiated ? window.createInitialState() : window.loadLocalState(code);
           initialPayload.updatedAt = Date.now();
-          initialPayload.updatedBy = window.__cloudSync.user.uid;
+          initialPayload.updatedBy = window.__cloudSync.user ? window.__cloudSync.user.uid : 'direct-client';
           window.state = initialPayload;
           window.saveLocalState(code, window.state);
           await setDoc(docRef, {
@@ -837,7 +851,7 @@
     };
 
     window.pushStateToCloud = async function(code, stateObj) {
-      if (!window.__cloudSync.enabled || !window.__cloudSync.user || !window.__cloudSync.db) return;
+      if (!window.__cloudSync.enabled || !window.__cloudSync.db) return;
       try {
         const docRef = doc(
           window.__cloudSync.db,
