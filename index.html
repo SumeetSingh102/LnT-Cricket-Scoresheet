@@ -473,6 +473,24 @@
           </div>
         </div>
 
+        <!-- MAN OF THE SERIES (Tournament MVP) -->
+        <div class="sm:col-span-2 card-stadium rounded-2xl p-5 border-2 border-trophy-500/60 bg-gradient-to-r from-amber-50/90 via-white to-emerald-50/60 relative overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 mb-1.5">
+              <span class="px-2.5 py-1 rounded-lg bg-trophy-600 text-white font-display text-xs font-bold uppercase tracking-wider shadow-sm">
+                Man of the Series • MVP Leaderboard
+              </span>
+              <span class="text-[11px] font-semibold text-slate-500">Auto-calculated (Runs + Wickets + Boundaries + MOTM)</span>
+            </div>
+            <div id="mos-leader" class="mt-1">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+          <div id="mos-runners" class="sm:w-64 bg-white/90 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs shadow-sm">
+            <!-- Top 3 MVP contenders -->
+          </div>
+        </div>
+
       </div>
     </section>
 
@@ -616,6 +634,52 @@
 
           </div>
 
+          <!-- ACTIVE ON-CREASE PLAYERS & BOWLER AUTO-SYNC BAR -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-3 bg-emerald-50/70 border border-turf-600/30 rounded-2xl p-4">
+            <!-- Striker -->
+            <div class="md:col-span-4 bg-white rounded-xl p-3 border-2 border-turf-600 shadow-sm">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-turf-700 flex items-center gap-1">
+                  <span class="w-2 h-2 rounded-full bg-turf-600 animate-ping"></span> On Strike (Striker *)
+                </span>
+                <span id="striker-live-stat" class="font-mono text-xs font-bold text-slate-700">0 (0)</span>
+              </div>
+              <input id="active-striker-input" type="text" list="batting-players-datalist" placeholder="Enter striker name"
+                onchange="setActivePlayersFromInputs()"
+                class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-turf-600" />
+            </div>
+
+            <!-- Swap Strike Button + Non-Striker -->
+            <div class="md:col-span-4 bg-white rounded-xl p-3 border border-slate-300 shadow-sm">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-600">Non-Striker</span>
+                <div class="flex items-center gap-2">
+                  <span id="nonstriker-live-stat" class="font-mono text-xs font-bold text-slate-600">0 (0)</span>
+                  <button onclick="manualSwapStrikers()" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-turf-100 text-turf-700 text-[10px] font-bold border border-slate-300 transition" title="Swap Striker & Non-Striker">
+                    ⇄ Swap
+                  </button>
+                </div>
+              </div>
+              <input id="active-nonstriker-input" type="text" list="batting-players-datalist" placeholder="Enter non-striker name"
+                onchange="setActivePlayersFromInputs()"
+                class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-turf-600" />
+            </div>
+
+            <!-- Current Bowler -->
+            <div class="md:col-span-4 bg-white rounded-xl p-3 border-2 border-purple-500/50 shadow-sm">
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-purple-700">Current Bowler</span>
+                <span id="bowler-live-stat" class="font-mono text-xs font-bold text-purple-700">0.0-0-0</span>
+              </div>
+              <input id="active-bowler-input" type="text" list="bowling-players-datalist" placeholder="Enter current bowler name"
+                onchange="setActivePlayersFromInputs()"
+                class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-purple-600" />
+            </div>
+
+            <datalist id="batting-players-datalist"></datalist>
+            <datalist id="bowling-players-datalist"></datalist>
+          </div>
+
           <!-- Recent Balls Timeline Strip -->
           <div class="flex items-center gap-2 overflow-x-auto pb-1">
             <span class="text-xs font-bold uppercase tracking-wider text-slate-600 flex-shrink-0">Ball Timeline:</span>
@@ -682,10 +746,18 @@
 
           <!-- Modal Footer Actions -->
           <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div id="modal-result-preview" class="text-sm font-bold text-trophy-700">
-              Result: Match in progress
+            <div class="space-y-0.5">
+              <div id="modal-result-preview" class="text-sm font-bold text-trophy-700">
+                Result: Match in progress
+              </div>
+              <div id="modal-auto-motm-preview" class="text-xs font-semibold text-turf-700">
+                Auto MVP Pick: Awaiting player stats
+              </div>
             </div>
             <div class="flex items-center gap-3">
+              <button onclick="autoComputeMatchMOTM(true)" class="px-3.5 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-400 text-amber-900 font-display text-xs font-bold uppercase tracking-wider transition">
+                Auto-Pick MOTM
+              </button>
               <button onclick="markMatchCompleted()" class="px-5 py-2.5 rounded-xl bg-turf-700 hover:bg-emerald-900 text-white font-display text-sm font-bold uppercase tracking-wider shadow-md transition">
                 Save &amp; Finalize Result
               </button>
@@ -935,9 +1007,10 @@
         status: 'upcoming',
         tossNote: '',
         motm: '',
+        motmManual: false,
         innings: [
-          { battingTeamId: team1Id, bowlingTeamId: team2Id, runs: 0, wickets: 0, overs: 0, allOut: false, ballsLog: [], batters: [], bowlers: [] },
-          { battingTeamId: team2Id, bowlingTeamId: team1Id, runs: 0, wickets: 0, overs: 0, allOut: false, ballsLog: [], batters: [], bowlers: [] }
+          { battingTeamId: team1Id, bowlingTeamId: team2Id, runs: 0, wickets: 0, overs: 0, allOut: false, striker: '', nonStriker: '', currentBowler: '', ballsLog: [], batters: [], bowlers: [] },
+          { battingTeamId: team2Id, bowlingTeamId: team1Id, runs: 0, wickets: 0, overs: 0, allOut: false, striker: '', nonStriker: '', currentBowler: '', ballsLog: [], batters: [], bowlers: [] }
         ]
       };
     }
@@ -1514,6 +1587,8 @@
       const orangeRunnersEl = document.getElementById('orange-cap-runners');
       const purpleLeaderEl = document.getElementById('purple-cap-leader');
       const purpleRunnersEl = document.getElementById('purple-cap-runners');
+      const mosLeaderEl = document.getElementById('mos-leader');
+      const mosRunnersEl = document.getElementById('mos-runners');
 
       const teamStats = {};
       window.state.teams.forEach(t => {
@@ -1522,8 +1597,19 @@
 
       const batterMap = {};
       const bowlerMap = {};
+      const mvpMap = {};
+
+      function ensureMvp(name, teamId) {
+        const key = `${name.toLowerCase()}__${teamId}`;
+        if (!mvpMap[key]) {
+          mvpMap[key] = { name, teamId, runs: 0, balls: 0, fours: 0, sixes: 0, wickets: 0, runsConceded: 0, ballsBowled: 0, motmCount: 0, mvpPoints: 0 };
+        }
+        return mvpMap[key];
+      }
 
       window.state.matches.forEach(m => {
+        const motmText = (m.motm || '').toLowerCase();
+
         m.innings.forEach(inn => {
           const ts = teamStats[inn.battingTeamId];
           if (ts) {
@@ -1546,6 +1632,12 @@
               ts.fours += Number(b.fours) || 0;
               ts.sixes += Number(b.sixes) || 0;
             }
+
+            const mvp = ensureMvp(name, inn.battingTeamId);
+            mvp.runs += Number(b.runs) || 0;
+            mvp.balls += Number(b.balls) || 0;
+            mvp.fours += Number(b.fours) || 0;
+            mvp.sixes += Number(b.sixes) || 0;
           });
 
           (inn.bowlers || []).forEach(bw => {
@@ -1558,8 +1650,26 @@
             bowlerMap[key].wickets += Number(bw.wickets) || 0;
             bowlerMap[key].runs += Number(bw.runs) || 0;
             bowlerMap[key].balls += oversToBalls(bw.overs);
+
+            const mvp = ensureMvp(name, inn.bowlingTeamId);
+            mvp.wickets += Number(bw.wickets) || 0;
+            mvp.runsConceded += Number(bw.runs) || 0;
+            mvp.ballsBowled += oversToBalls(bw.overs);
           });
         });
+
+        if (motmText) {
+          Object.values(mvpMap).forEach(p => {
+            if (motmText.includes(p.name.toLowerCase())) {
+              p.motmCount += 1;
+            }
+          });
+        }
+      });
+
+      // Compute Man of the Series points: 1 pt/run + 25 pts/wicket + 1 pt/four + 2 pts/six + 25 pts/MOTM
+      Object.values(mvpMap).forEach(p => {
+        p.mvpPoints = (p.runs * 1) + (p.wickets * 25) + (p.fours * 1) + (p.sixes * 2) + (p.motmCount * 25);
       });
 
       if (barsEl) {
@@ -1622,6 +1732,33 @@
             <div class="flex justify-between text-slate-700">
               <span>${i + 2}. ${bw.name}</span>
               <span class="font-mono font-bold">${bw.wickets}W (${bw.runs}R)</span>
+            </div>
+          `).join('');
+        }
+      }
+
+      const topMvpList = Object.values(mvpMap).sort((a, b) => b.mvpPoints - a.mvpPoints || b.runs - a.runs || b.wickets - a.wickets);
+      if (mosLeaderEl && mosRunnersEl) {
+        if (topMvpList.length === 0) {
+          mosLeaderEl.innerHTML = `<div class="text-sm font-bold text-slate-500">No player stats recorded yet</div><div class="text-xs text-slate-400">Enter striker & bowler names while scoring to track Man of the Series automatically</div>`;
+          mosRunnersEl.innerHTML = '<div class="text-slate-400 text-center py-1">Awaiting match data</div>';
+        } else {
+          const mvp = topMvpList[0];
+          const team = getTeamById(mvp.teamId);
+          mosLeaderEl.innerHTML = `
+            <div class="flex flex-wrap items-baseline gap-2">
+              <span class="font-display text-2xl sm:text-3xl font-bold text-slate-900">${mvp.name}</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800">${team.name}</span>
+              <span class="font-mono text-sm font-extrabold text-trophy-700">${mvp.mvpPoints} MVP Pts</span>
+            </div>
+            <div class="text-xs font-semibold text-slate-700 mt-1">
+              ${mvp.runs} Runs (${mvp.balls}b) • ${mvp.wickets} Wickets • ${mvp.fours}×4s, ${mvp.sixes}×6s${mvp.motmCount > 0 ? ` • ${mvp.motmCount}× MOTM` : ''}
+            </div>
+          `;
+          mosRunnersEl.innerHTML = topMvpList.slice(0, 3).map((p, idx) => `
+            <div class="flex items-center justify-between ${idx === 0 ? 'font-bold text-trophy-700' : 'text-slate-700'}">
+              <span class="truncate pr-2">${idx + 1}. ${p.name}</span>
+              <span class="font-mono flex-shrink-0">${p.mvpPoints} pts</span>
             </div>
           `).join('');
         }
@@ -1703,10 +1840,335 @@
       if (!m) return;
       m.status = document.getElementById('modal-match-status').value;
       m.tossNote = document.getElementById('modal-toss-note').value;
-      m.motm = document.getElementById('modal-motm-input').value;
+      const motmVal = document.getElementById('modal-motm-input').value;
+      if (motmVal !== (m.motm || '')) {
+        m.motm = motmVal;
+        m.motmManual = Boolean(motmVal.trim());
+      }
       saveState();
       renderScorerModal();
       renderAll();
+    }
+
+    function ensureBatterEntry(inn, rawName) {
+      const name = (rawName || '').trim();
+      if (!name) return null;
+      if (!Array.isArray(inn.batters)) inn.batters = [];
+      let entry = inn.batters.find(b => (b.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (!entry) {
+        entry = { name, runs: 0, balls: 0, fours: 0, sixes: 0 };
+        inn.batters.push(entry);
+      } else {
+        entry.name = name;
+      }
+      return entry;
+    }
+
+    function ensureBowlerEntry(inn, rawName) {
+      const name = (rawName || '').trim();
+      if (!name) return null;
+      if (!Array.isArray(inn.bowlers)) inn.bowlers = [];
+      let entry = inn.bowlers.find(bw => (bw.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (!entry) {
+        entry = { name, overs: 0, runs: 0, wickets: 0 };
+        inn.bowlers.push(entry);
+      } else {
+        entry.name = name;
+      }
+      return entry;
+    }
+
+    function setActivePlayersFromInputs() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      const strikerVal = (document.getElementById('active-striker-input').value || '').trim();
+      const nonStrikerVal = (document.getElementById('active-nonstriker-input').value || '').trim();
+      const bowlerVal = (document.getElementById('active-bowler-input').value || '').trim();
+
+      inn.striker = strikerVal;
+      inn.nonStriker = nonStrikerVal;
+      inn.currentBowler = bowlerVal;
+
+      if (strikerVal) ensureBatterEntry(inn, strikerVal);
+      if (nonStrikerVal) ensureBatterEntry(inn, nonStrikerVal);
+      if (bowlerVal) ensureBowlerEntry(inn, bowlerVal);
+
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function manualSwapStrikers() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      const temp = inn.striker || '';
+      inn.striker = inn.nonStriker || '';
+      inn.nonStriker = temp;
+      saveState();
+      renderScorerModal();
+      showToast(`Strike rotated: ${inn.striker || 'Striker'} on strike`);
+    }
+
+    function autoComputeMatchMOTM(forceToast = false) {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return null;
+
+      const candidates = {};
+      m.innings.forEach(inn => {
+        const batTeam = getTeamById(inn.battingTeamId);
+        const bowlTeam = getTeamById(inn.bowlingTeamId);
+
+        (inn.batters || []).forEach(b => {
+          const name = (b.name || '').trim();
+          if (!name) return;
+          const key = `${name.toLowerCase()}__${inn.battingTeamId}`;
+          if (!candidates[key]) {
+            candidates[key] = { name, teamShort: batTeam.short, runs: 0, balls: 0, fours: 0, sixes: 0, wickets: 0, runsConceded: 0, pts: 0 };
+          }
+          candidates[key].runs += Number(b.runs) || 0;
+          candidates[key].balls += Number(b.balls) || 0;
+          candidates[key].fours += Number(b.fours) || 0;
+          candidates[key].sixes += Number(b.sixes) || 0;
+        });
+
+        (inn.bowlers || []).forEach(bw => {
+          const name = (bw.name || '').trim();
+          if (!name) return;
+          const key = `${name.toLowerCase()}__${inn.bowlingTeamId}`;
+          if (!candidates[key]) {
+            candidates[key] = { name, teamShort: bowlTeam.short, runs: 0, balls: 0, fours: 0, sixes: 0, wickets: 0, runsConceded: 0, pts: 0 };
+          }
+          candidates[key].wickets += Number(bw.wickets) || 0;
+          candidates[key].runsConceded += Number(bw.runs) || 0;
+        });
+      });
+
+      const list = Object.values(candidates);
+      if (list.length === 0) {
+        if (forceToast) showToast('Add striker/bowler stats first to auto-pick MOTM');
+        return null;
+      }
+
+      list.forEach(c => {
+        c.pts = (c.runs * 1) + (c.wickets * 25) + (c.fours * 1) + (c.sixes * 2);
+      });
+      list.sort((a, b) => b.pts - a.pts || b.runs - a.runs || b.wickets - a.wickets);
+
+      const best = list[0];
+      const summaryParts = [];
+      if (best.runs > 0 || best.balls > 0) summaryParts.push(`${best.runs}(${best.balls})`);
+      if (best.wickets > 0) summaryParts.push(`${best.wickets}W`);
+      const formatted = `${best.name} (${best.teamShort})${summaryParts.length ? ' - ' + summaryParts.join(' & ') : ''}`;
+
+      if (forceToast || !m.motmManual) {
+        m.motm = formatted;
+        if (forceToast) {
+          m.motmManual = false;
+          saveState();
+          renderScorerModal();
+          renderAll();
+          showToast(`Auto-selected MOTM: ${formatted}`);
+        }
+      }
+      return formatted;
+    }
+
+    function applyDirectScore() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      inn.runs = Math.max(0, parseInt(document.getElementById('direct-runs').value, 10) || 0);
+      inn.wickets = Math.min(10, Math.max(0, parseInt(document.getElementById('direct-wickets').value, 10) || 0));
+      inn.overs = Math.max(0, parseFloat(document.getElementById('direct-overs').value) || 0);
+      inn.allOut = document.getElementById('direct-allout').checked;
+      if (m.status === 'upcoming' && (inn.runs > 0 || inn.overs > 0 || inn.wickets > 0)) {
+        m.status = 'live';
+      }
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function recordBall(runs, type) {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.ballsLog)) inn.ballsLog = [];
+
+      // Sync latest names typed into the active player inputs before recording the ball
+      const strikerInput = document.getElementById('active-striker-input');
+      const nonStrikerInput = document.getElementById('active-nonstriker-input');
+      const bowlerInput = document.getElementById('active-bowler-input');
+      if (strikerInput) inn.striker = strikerInput.value.trim();
+      if (nonStrikerInput) inn.nonStriker = nonStrikerInput.value.trim();
+      if (bowlerInput) inn.currentBowler = bowlerInput.value.trim();
+
+      const prevStriker = inn.striker || '';
+      const prevNonStriker = inn.nonStriker || '';
+      const activeBowler = inn.currentBowler || '';
+
+      const isLegal = type === 'legal' || type === 'wicket';
+      const currentBalls = oversToBalls(inn.overs);
+      const nextBalls = isLegal ? currentBalls + 1 : currentBalls;
+
+      inn.runs = (Number(inn.runs) || 0) + runs;
+      if (type === 'wicket') {
+        inn.wickets = Math.min(10, (Number(inn.wickets) || 0) + 1);
+      }
+      inn.overs = ballsToOvers(nextBalls);
+
+      // 1. Auto-update active Striker's individual scorecard
+      let batterRunsAdded = 0;
+      let batterBallAdded = 0;
+      if (prevStriker) {
+        const batter = ensureBatterEntry(inn, prevStriker);
+        if (batter) {
+          if (type === 'legal') {
+            batterRunsAdded = runs;
+            batterBallAdded = 1;
+            batter.runs += runs;
+            batter.balls += 1;
+            if (runs === 4) batter.fours += 1;
+            if (runs === 6) batter.sixes += 1;
+          } else if (type === 'wicket') {
+            batterBallAdded = 1;
+            batter.balls += 1;
+          } else if (type === 'noball') {
+            const batRunsOnNb = Math.max(0, runs - 1);
+            batterRunsAdded = batRunsOnNb;
+            batterBallAdded = 1;
+            batter.runs += batRunsOnNb;
+            batter.balls += 1;
+            if (batRunsOnNb === 4) batter.fours += 1;
+            if (batRunsOnNb === 6) batter.sixes += 1;
+          }
+        }
+      }
+
+      // 2. Auto-update active Bowler's individual scorecard
+      if (activeBowler) {
+        const bowler = ensureBowlerEntry(inn, activeBowler);
+        if (bowler) {
+          bowler.runs += runs;
+          if (type === 'wicket') {
+            bowler.wickets += 1;
+          }
+          if (isLegal) {
+            const prevBowlerBalls = oversToBalls(bowler.overs);
+            bowler.overs = ballsToOvers(prevBowlerBalls + 1);
+          }
+        }
+      }
+
+      // 3. Automatic Strike Rotation Logic:
+      // - On wicket: clear dismissed striker so scorer can enter the new incoming batter
+      // - On odd runs (1, 3, etc.): swap striker and non-striker
+      // - On over completion (every 6th legal ball): swap ends so non-striker faces next over
+      let overCompleted = false;
+      if (type === 'wicket') {
+        inn.striker = '';
+      } else {
+        const runsForRotation = type === 'wide' ? Math.max(0, runs - 1) : type === 'noball' ? Math.max(0, runs - 1) : runs;
+        if (runsForRotation % 2 === 1 && inn.striker && inn.nonStriker) {
+          const tmp = inn.striker;
+          inn.striker = inn.nonStriker;
+          inn.nonStriker = tmp;
+        }
+      }
+
+      if (isLegal && nextBalls > 0 && nextBalls % 6 === 0) {
+        overCompleted = true;
+        if (inn.striker && inn.nonStriker) {
+          const tmp = inn.striker;
+          inn.striker = inn.nonStriker;
+          inn.nonStriker = tmp;
+        }
+      }
+
+      const label = type === 'wicket' ? 'W' : type === 'wide' ? 'WD' : type === 'noball' ? 'NB' : String(runs);
+      inn.ballsLog.push({
+        runs,
+        type,
+        label,
+        striker: prevStriker,
+        nonStriker: prevNonStriker,
+        bowler: activeBowler,
+        batterRunsAdded,
+        batterBallAdded
+      });
+
+      if (m.status === 'upcoming') m.status = 'live';
+      autoComputeMatchMOTM(false);
+      saveState();
+      renderScorerModal();
+      renderAll();
+
+      if (type === 'wicket' && prevStriker) {
+        showToast(`OUT! ${prevStriker} dismissed — enter next batter`);
+      } else if (overCompleted) {
+        showToast(`Over complete! Ends swapped${inn.striker ? ` (${inn.striker} on strike)` : ''}`);
+      }
+    }
+
+    function undoLastBall() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.ballsLog) || inn.ballsLog.length === 0) {
+        showToast('No logged ball to undo');
+        return;
+      }
+      const last = inn.ballsLog.pop();
+      const isLegal = last.type === 'legal' || last.type === 'wicket';
+      inn.runs = Math.max(0, (Number(inn.runs) || 0) - (last.runs || 0));
+      if (last.type === 'wicket') {
+        inn.wickets = Math.max(0, (Number(inn.wickets) || 0) - 1);
+      }
+      if (isLegal) {
+        const prevBalls = Math.max(0, oversToBalls(inn.overs) - 1);
+        inn.overs = ballsToOvers(prevBalls);
+      }
+
+      // Revert individual batter stats from that ball
+      if (last.striker) {
+        const batter = (inn.batters || []).find(b => (b.name || '').trim().toLowerCase() === last.striker.toLowerCase());
+        if (batter) {
+          const bRuns = last.batterRunsAdded !== undefined ? last.batterRunsAdded : (last.type === 'legal' ? last.runs : 0);
+          const bBalls = last.batterBallAdded !== undefined ? last.batterBallAdded : (isLegal ? 1 : 0);
+          batter.runs = Math.max(0, batter.runs - bRuns);
+          batter.balls = Math.max(0, batter.balls - bBalls);
+          if (bRuns === 4) batter.fours = Math.max(0, batter.fours - 1);
+          if (bRuns === 6) batter.sixes = Math.max(0, batter.sixes - 1);
+        }
+        inn.striker = last.striker;
+      }
+      if (last.nonStriker !== undefined) {
+        inn.nonStriker = last.nonStriker;
+      }
+
+      // Revert individual bowler stats from that ball
+      if (last.bowler) {
+        const bowler = (inn.bowlers || []).find(bw => (bw.name || '').trim().toLowerCase() === last.bowler.toLowerCase());
+        if (bowler) {
+          bowler.runs = Math.max(0, bowler.runs - (last.runs || 0));
+          if (last.type === 'wicket') {
+            bowler.wickets = Math.max(0, bowler.wickets - 1);
+          }
+          if (isLegal) {
+            const prevBowlerBalls = Math.max(0, oversToBalls(bowler.overs) - 1);
+            bowler.overs = ballsToOvers(prevBowlerBalls);
+          }
+        }
+        inn.currentBowler = last.bowler;
+      }
+
+      autoComputeMatchMOTM(false);
+      saveState();
+      renderScorerModal();
+      renderAll();
+      showToast('Last ball & player stats reverted');
     }
 
     function applyDirectScore() {
@@ -1848,6 +2310,7 @@
       const m = window.state.matches[activeMatchIndex];
       if (!m) return;
       m.status = m.innings[0].runs === m.innings[1].runs ? 'tied' : 'completed';
+      autoComputeMatchMOTM(false);
       saveState();
       renderScorerModal();
       renderAll();
@@ -1869,20 +2332,33 @@
       document.getElementById('modal-toss-note').value = m.tossNote || '';
       document.getElementById('modal-motm-input').value = m.motm || '';
 
-      const finalOverride = document.getElementById('final-team-override');
-      if (m.stage === 'final') {
-        finalOverride.classList.remove('hidden');
-        finalOverride.classList.add('flex');
-        const opts = window.state.teams.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
-        const s1 = document.getElementById('final-team1-select');
-        const s2 = document.getElementById('final-team2-select');
-        s1.innerHTML = opts;
-        s2.innerHTML = opts;
-        s1.value = m.innings[0].battingTeamId;
-        s2.value = m.innings[1].battingTeamId;
-      } else {
-        finalOverride.classList.add('hidden');
-        finalOverride.classList.remove('flex');
+      // Populate Striker, Non-Striker & Current Bowler controls
+      const strikerInput = document.getElementById('active-striker-input');
+      const nonStrikerInput = document.getElementById('active-nonstriker-input');
+      const bowlerInput = document.getElementById('active-bowler-input');
+      if (strikerInput && document.activeElement !== strikerInput) strikerInput.value = inn.striker || '';
+      if (nonStrikerInput && document.activeElement !== nonStrikerInput) nonStrikerInput.value = inn.nonStriker || '';
+      if (bowlerInput && document.activeElement !== bowlerInput) bowlerInput.value = inn.currentBowler || '';
+
+      const strikerObj = (inn.batters || []).find(b => (b.name || '').trim().toLowerCase() === (inn.striker || '').trim().toLowerCase());
+      const nonStrikerObj = (inn.batters || []).find(b => (b.name || '').trim().toLowerCase() === (inn.nonStriker || '').trim().toLowerCase());
+      const bowlerObj = (inn.bowlers || []).find(bw => (bw.name || '').trim().toLowerCase() === (inn.currentBowler || '').trim().toLowerCase());
+
+      const sStatEl = document.getElementById('striker-live-stat');
+      const nsStatEl = document.getElementById('nonstriker-live-stat');
+      const bwStatEl = document.getElementById('bowler-live-stat');
+      if (sStatEl) sStatEl.textContent = strikerObj ? `${strikerObj.runs}* (${strikerObj.balls})` : '0* (0)';
+      if (nsStatEl) nsStatEl.textContent = nonStrikerObj ? `${nonStrikerObj.runs} (${nonStrikerObj.balls})` : '0 (0)';
+      if (bwStatEl) bwStatEl.textContent = bowlerObj ? `${bowlerObj.overs}ov • ${bowlerObj.runs}R • ${bowlerObj.wickets}W` : '0.0ov • 0R • 0W';
+
+      // Populate autocomplete datalists from existing players in this innings
+      const batList = document.getElementById('batting-players-datalist');
+      const bowlList = document.getElementById('bowling-players-datalist');
+      if (batList) {
+        batList.innerHTML = (inn.batters || []).filter(b => b.name).map(b => `<option value="${b.name.replace(/"/g, '&quot;')}"></option>`).join('');
+      }
+      if (bowlList) {
+        bowlList.innerHTML = (inn.bowlers || []).filter(bw => bw.name).map(bw => `<option value="${bw.name.replace(/"/g, '&quot;')}"></option>`).join('');
       }
 
       const tab1 = document.getElementById('tab-inn-1');
@@ -1943,9 +2419,16 @@
       const batBody = document.getElementById('batting-card-body');
       batBody.innerHTML = (inn.batters || []).map((b, i) => {
         const sr = b.balls > 0 ? ((b.runs / b.balls) * 100).toFixed(1) : '0.0';
+        const isStriker = inn.striker && (b.name || '').trim().toLowerCase() === inn.striker.trim().toLowerCase();
+        const isNonStriker = inn.nonStriker && (b.name || '').trim().toLowerCase() === inn.nonStriker.trim().toLowerCase();
         return `
-          <tr>
-            <td class="py-1.5 px-3"><input type="text" value="${(b.name || '').replace(/"/g, '&quot;')}" placeholder="Batter name" onchange="updateBatterRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" /></td>
+          <tr class="${isStriker ? 'bg-emerald-50/80' : isNonStriker ? 'bg-slate-50/80' : ''}">
+            <td class="py-1.5 px-3">
+              <div class="flex items-center gap-1.5">
+                <input type="text" value="${(b.name || '').replace(/"/g, '&quot;')}" placeholder="Batter name" onchange="updateBatterRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" />
+                ${isStriker ? '<span class="px-1.5 py-0.5 rounded bg-turf-700 text-white text-[10px] font-bold flex-shrink-0" title="On Strike">*</span>' : isNonStriker ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold flex-shrink-0" title="Non-Striker">NS</span>' : ''}
+              </div>
+            </td>
             <td class="py-1.5 px-1"><input type="number" min="0" value="${b.runs}" onchange="updateBatterRow(${i}, 'runs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono font-bold" /></td>
             <td class="py-1.5 px-1"><input type="number" min="0" value="${b.balls}" onchange="updateBatterRow(${i}, 'balls', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
             <td class="py-1.5 px-1"><input type="number" min="0" value="${b.fours}" onchange="updateBatterRow(${i}, 'fours', this.value)" class="w-10 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
@@ -1954,15 +2437,21 @@
             <td class="py-1.5 px-2 text-center"><button onclick="removeBatterRow(${i})" class="text-slate-400 hover:text-leather-600 font-bold">×</button></td>
           </tr>
         `;
-      }).join('') || '<tr><td colspan="7" class="py-3 px-3 text-center text-slate-400">Click "+ Add Batter" to record individual runs</td></tr>';
+      }).join('') || '<tr><td colspan="7" class="py-3 px-3 text-center text-slate-400">Enter Striker/Non-Striker above or click "+ Add Batter"</td></tr>';
 
       const bowlBody = document.getElementById('bowling-card-body');
       bowlBody.innerHTML = (inn.bowlers || []).map((bw, i) => {
         const bBalls = oversToBalls(bw.overs);
         const econ = bBalls > 0 ? (bw.runs / ballsToDecimalOvers(bBalls)).toFixed(2) : '0.00';
+        const isCurrentBowler = inn.currentBowler && (bw.name || '').trim().toLowerCase() === inn.currentBowler.trim().toLowerCase();
         return `
-          <tr>
-            <td class="py-1.5 px-3"><input type="text" value="${(bw.name || '').replace(/"/g, '&quot;')}" placeholder="Bowler name" onchange="updateBowlerRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" /></td>
+          <tr class="${isCurrentBowler ? 'bg-purple-50/80' : ''}">
+            <td class="py-1.5 px-3">
+              <div class="flex items-center gap-1.5">
+                <input type="text" value="${(bw.name || '').replace(/"/g, '&quot;')}" placeholder="Bowler name" onchange="updateBowlerRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" />
+                ${isCurrentBowler ? '<span class="px-1.5 py-0.5 rounded bg-purple-700 text-white text-[10px] font-bold flex-shrink-0" title="Bowling Now">●</span>' : ''}
+              </div>
+            </td>
             <td class="py-1.5 px-1"><input type="text" value="${bw.overs}" onchange="updateBowlerRow(${i}, 'overs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
             <td class="py-1.5 px-1"><input type="number" min="0" value="${bw.runs}" onchange="updateBowlerRow(${i}, 'runs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
             <td class="py-1.5 px-1"><input type="number" min="0" value="${bw.wickets}" onchange="updateBowlerRow(${i}, 'wickets', this.value)" class="w-10 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono font-bold text-purple-700" /></td>
@@ -1970,9 +2459,14 @@
             <td class="py-1.5 px-2 text-center"><button onclick="removeBowlerRow(${i})" class="text-slate-400 hover:text-leather-600 font-bold">×</button></td>
           </tr>
         `;
-      }).join('') || '<tr><td colspan="6" class="py-3 px-3 text-center text-slate-400">Click "+ Add Bowler" to record wickets & economy</td></tr>';
+      }).join('') || '<tr><td colspan="6" class="py-3 px-3 text-center text-slate-400">Enter Current Bowler above or click "+ Add Bowler"</td></tr>';
 
       document.getElementById('modal-result-preview').textContent = `Status: ${getMatchResultText(m)}`;
+      const autoMotm = autoComputeMatchMOTM(false);
+      const autoMotmEl = document.getElementById('modal-auto-motm-preview');
+      if (autoMotmEl) {
+        autoMotmEl.textContent = autoMotm ? `Auto MVP Pick: ${autoMotm}` : 'Auto MVP Pick: Enter striker/bowler stats to calculate';
+      }
     }
     window.renderScorerModal = renderScorerModal;
 
