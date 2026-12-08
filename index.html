@@ -16,42 +16,37 @@
       theme: {
         extend: {
           fontFamily: {
-        if (!firebaseConfig || !firebaseConfig.apiKey) {
-          window.updateSyncIndicator('offline', 'Offline Local Mode');
-          return;
-        }
-        const app = initializeApp(firebaseConfig);
-        const db = getFirestore(app);
-        window.__cloudSync.db = db;
-
-        let signedInUser = null;
-        try {
-          const auth = getAuth(app);
-          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-            await signInWithCustomToken(auth, __initial_auth_token);
-          } else {
-            await signInAnonymously(auth);
+            sans: ['Inter', 'sans-serif'],
+            display: ['Oswald', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace']
+          },
+          colors: {
+            turf: {
+              100: '#DCFCE7',
+              400: '#4ADE80',
+              500: '#22C55E',
+              600: '#16A34A',
+              700: '#15803D'
+            },
+            trophy: {
+              100: '#FEF3C7',
+              500: '#F59E0B',
+              600: '#D97706',
+              700: '#B45309'
+            },
+            leather: {
+              100: '#FEE2E2',
+              600: '#DC2626',
+              700: '#B91C1C'
+            },
+            stadium: {
+              100: '#F1F5F9',
+              950: '#0F172A'
+            }
           }
-          window.__cloudSync.auth = auth;
-          signedInUser = auth.currentUser;
-        } catch (authErr) {
-          console.warn('Auth sign-in skipped/failed, attempting direct Firestore sync:', authErr);
-        }
-
-        window.__cloudSync.user = signedInUser || { uid: 'guest-scorer' };
-        window.__cloudSync.enabled = true;
-
-        if (window.subscribeToRoom) {
-          window.subscribeToRoom(window.currentRoomCode, false);
-        }
-      } catch (err) {
-        console.warn('Cloud sync unavailable, using local storage:', err);
-        const reason = err && err.code ? ` (${err.code})` : '';
-        if (window.updateSyncIndicator) {
-          window.updateSyncIndicator('offline', `Local Mode${reason}`, err && err.message ? err.message.slice(0, 60) : '');
         }
       }
-    }
+    };
   </script>
 
   <style>
