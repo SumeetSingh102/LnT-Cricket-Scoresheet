@@ -853,9 +853,9 @@
             if (incomingTs >= (window.state.updatedAt || 0)) {
               window.state = incoming;
               saveLocalState(code, window.state);
-              renderAll();
-              if (!document.getElementById('scorer-modal').classList.contains('hidden')) {
-                renderScorerModal();
+              if (typeof window.renderAll === 'function') window.renderAll();
+              if (!document.getElementById('scorer-modal').classList.contains('hidden') && typeof window.renderScorerModal === 'function') {
+                window.renderScorerModal();
               }
             }
 
@@ -1143,18 +1143,843 @@
       );
     }
 
-    function resetTournamentPrompt() {
-      openConfirmModal(
-        'Reset Entire Scoresheet?',
-        'This will clear all 7 match scores, player statistics, and reset the points table to zero. This cannot be undone.',
-        () => {
-          window.state = createInitialState();
-          saveState();
-          renderAll();
-          showToast('Tournament reset to clean slate');
-        }
-      );
+    // =========================================================================
+    // CORE CRICKET CALCULATIONS, STANDINGS, NRR & RENDERING ENGINE
+    // =========================================================================
+    function getTeamById(id) {
+      return window.state.teams.find(t => t.id === id) || window.state.teams[0];
     }
+
+    function oversToBalls(oversVal) {
+      const num = parseFloat(oversVal) || 0;
+      const wholeOvers = Math.floor(num);
+      const balls = Math.round((num - wholeOvers) * 10);
+      return wholeOvers * 6 + Math.min(5, Math.max(0, balls));
+    }
+
+    function ballsToOvers(balls) {
+      const whole = Math.floor(balls / 6);
+      const rem = balls % 6;
+      return parseFloat(`${whole}.${rem}`);
+    }
+
+    function ballsToDecimalOvers(balls) {
+      return balls / 6;
+    }
+
+    function getMatchResultText(match) {
+      if (match.status === 'upcoming') return `Scheduled • ${match.timeSlot || 'TBD'}`;
+      if (match.status === 'live') return 'LIVE • Match in progress';
+      if (match.status === 'tied') return 'Match Tied / No Result';
+
+      const inn1 = match.innings[0];
+      const inn2 = match.innings[1];
+      const t1 = getTeamById(inn1.battingTeamId);
+      const t2 = getTeamById(inn2.battingTeamId);
+
+      if (inn1.runs > inn2.runs) {
+        return `${t1.name} won by ${inn1.runs - inn2.runs} runs`;
+      } else if (inn2.runs > inn1.runs) {
+        const wktsLeft = Math.max(1, 10 - (inn2.wickets || 0));
+        return `${t2.name} won by ${wktsLeft} wicket${wktsLeft === 1 ? '' : 's'}`;
+      }
+      return 'Match Tied';
+    }
+
+    function calculateStandings() {
+      const maxOvers = parseFloat(window.state.maxOvers) || 8;
+      const maxBalls = Math.round(maxOvers * 6);
+
+      const map = {};
+      window.state.teams.forEach(t => {
+        map[t.id] = {
+          team: t,
+          played: 0,
+          won: 0,
+          lost: 0,
+          tied: 0,
+          points: 0,
+          runsFor: 0,
+          ballsFaced: 0,
+          runsAgainst: 0,
+          ballsBowled: 0,
+          nrr: 0,
+          form: []
+        };
+      });
+
+      window.state.matches.filter(m => m.stage === 'league' && (m.status === 'completed' || m.status === 'tied')).forEach(m => {
+        const inn1 = m.innings[0];
+        const inn2 = m.innings[1];
+        const s1 = map[inn1.battingTeamId];
+        const s2 = map[inn2.battingTeamId];
+        if (!s1 || !s2) return;
+
+        s1.played += 1;
+        s2.played += 1;
+
+        const balls1 = (inn1.allOut || inn1.wickets >= 10) ? maxBalls : Math.min(maxBalls, oversToBalls(inn1.overs));
+        const balls2 = (inn2.allOut || inn2.wickets >= 10) ? maxBalls : Math.min(maxBalls, oversToBalls(inn2.overs));
+
+        s1.runsFor += Number(inn1.runs) || 0;
+        s1.ballsFaced += balls1;
+        s1.runsAgainst += Number(inn2.runs) || 0;
+        s1.ballsBowled += balls2;
+
+        s2.runsFor += Number(inn2.runs) || 0;
+        s2.ballsFaced += balls2;
+        s2.runsAgainst += Number(inn1.runs) || 0;
+        s2.ballsBowled += balls1;
+
+        if (m.status === 'tied' || inn1.runs === inn2.runs) {
+          s1.tied += 1;
+          s2.tied += 1;
+          s1.points += 1;
+          s2.points += 1;
+          s1.form.push('T');
+          s2.form.push('T');
+        } else if (inn1.runs > inn2.runs) {
+          s1.won += 1;
+          s1.points += 2;
+          s2.lost += 1;
+          s1.form.push('W');
+          s2.form.push('L');
+        } else {
+          s2.won += 1;
+          s2.points += 2;
+          s1.lost += 1;
+          s2.form.push('W');
+          s1.form.push('L');
+        }
+      });
+
+      const list = Object.values(map);
+      list.forEach(item => {
+        const forRate = item.ballsFaced > 0 ? item.runsFor / ballsToDecimalOvers(item.ballsFaced) : 0;
+        const againstRate = item.ballsBowled > 0 ? item.runsAgainst / ballsToDecimalOvers(item.ballsBowled) : 0;
+        item.nrr = forRate - againstRate;
+      });
+
+      list.sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (Math.abs(b.nrr - a.nrr) > 0.0001) return b.nrr - a.nrr;
+        return b.won - a.won;
+      });
+
+      return list;
+    }
+
+    function updateTournamentMeta() {
+      const titleInput = document.getElementById('tournament-title-input');
+      const venueInput = document.getElementById('tournament-venue-input');
+      if (titleInput) window.state.title = titleInput.value.trim() || 'L&T CHAMPIONS TROPHY 2026';
+      if (venueInput) window.state.venue = venueInput.value.trim() || 'L&T Turf Arena';
+      saveState();
+      showToast('Tournament details saved');
+    }
+
+    function updateTournamentOvers(val) {
+      const parsed = Math.min(50, Math.max(1, parseInt(val, 10) || 8));
+      window.state.maxOvers = parsed;
+      saveState();
+      renderAll();
+      showToast(`Overs per innings set to ${parsed}`);
+    }
+
+    function updateTeamField(teamId, field, value) {
+      const team = window.state.teams.find(t => t.id === teamId);
+      if (!team) return;
+      team[field] = value.trim() || team[field];
+      if (field === 'name') {
+        const words = team.name.replace(/L&T/gi, '').trim().split(/\s+/);
+        team.short = ('L' + words.map(w => w[0] || '').join('')).toUpperCase().slice(0, 3) || team.short;
+      }
+      saveState();
+      renderAll();
+    }
+
+    function renderKPIs(standings) {
+      const strip = document.getElementById('kpi-strip');
+      if (!strip) return;
+
+      const completed = window.state.matches.filter(m => m.status === 'completed' || m.status === 'tied').length;
+      const totalMatches = window.state.matches.length;
+
+      let totalRuns = 0;
+      let totalSixes = 0;
+      let totalWickets = 0;
+      window.state.matches.forEach(m => {
+        m.innings.forEach(inn => {
+          totalRuns += Number(inn.runs) || 0;
+          totalWickets += Number(inn.wickets) || 0;
+          (inn.batters || []).forEach(b => {
+            totalSixes += Number(b.sixes) || 0;
+          });
+          if ((!inn.batters || inn.batters.length === 0) && Array.isArray(inn.ballsLog)) {
+            totalSixes += inn.ballsLog.filter(b => b.runs === 6).length;
+          }
+        });
+      });
+
+      const leader = standings[0];
+      strip.innerHTML = `
+        <div class="card-stadium rounded-2xl p-4 border-l-4 border-turf-700">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Matches Completed</div>
+          <div class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">${completed} / ${totalMatches}</div>
+          <div class="text-xs text-turf-700 font-semibold mt-0.5">${totalMatches - completed} Remaining</div>
+        </div>
+        <div class="card-stadium rounded-2xl p-4 border-l-4 border-trophy-600">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Tournament Runs</div>
+          <div class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">${totalRuns}</div>
+          <div class="text-xs text-trophy-700 font-semibold mt-0.5">${totalSixes} Massive Sixes</div>
+        </div>
+        <div class="card-stadium rounded-2xl p-4 border-l-4 border-leather-600">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Wickets Fallen</div>
+          <div class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">${totalWickets}</div>
+          <div class="text-xs text-leather-600 font-semibold mt-0.5">${window.state.maxOvers} Overs Format</div>
+        </div>
+        <div class="card-stadium rounded-2xl p-4 border-l-4 border-sky-600">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Table Topper</div>
+          <div class="font-display text-xl sm:text-2xl font-bold text-slate-900 mt-1 truncate">${leader ? leader.team.name : '-'}</div>
+          <div class="text-xs text-sky-700 font-semibold mt-0.5">${leader ? `${leader.points} Pts • NRR ${leader.nrr >= 0 ? '+' : ''}${leader.nrr.toFixed(3)}` : 'Awaiting kickoff'}</div>
+        </div>
+      `;
+    }
+
+    function renderTeams() {
+      const grid = document.getElementById('teams-grid');
+      if (!grid) return;
+
+      grid.innerHTML = window.state.teams.map((t, idx) => `
+        <div class="card-stadium rounded-2xl p-4 bg-gradient-to-br ${t.badgeBg || 'from-slate-50 to-white'} border ${t.border || 'border-slate-200'}">
+          <div class="flex items-center justify-between mb-2">
+            <span class="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold text-white" style="background:${t.color}">${t.short}</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Squad #${idx + 1}</span>
+          </div>
+          <input type="text" value="${t.name.replace(/"/g, '&quot;')}"
+            onchange="updateTeamField('${t.id}', 'name', this.value)"
+            class="w-full bg-transparent font-display text-lg font-bold text-slate-900 focus:outline-none focus:border-b focus:border-turf-600 mb-1" />
+          <div class="flex items-center gap-1.5 text-xs text-slate-600">
+            <span class="font-bold text-slate-500">Capt:</span>
+            <input type="text" value="${t.captain.replace(/"/g, '&quot;')}"
+              onchange="updateTeamField('${t.id}', 'captain', this.value)"
+              class="w-full bg-transparent font-semibold text-slate-700 focus:outline-none focus:border-b focus:border-turf-600" />
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function renderPointsTable(standings) {
+      const tbody = document.getElementById('points-table-body');
+      if (!tbody) return;
+
+      tbody.innerHTML = standings.map((s, idx) => {
+        const isQualifier = idx < 2;
+        const formBadges = (s.form.slice(-4)).map(f => {
+          const cls = f === 'W' ? 'bg-turf-600 text-white' : f === 'L' ? 'bg-leather-600 text-white' : 'bg-slate-400 text-white';
+          return `<span class="w-5 h-5 inline-flex items-center justify-center rounded text-[10px] font-bold ${cls}">${f}</span>`;
+        }).join(' ');
+
+        return `
+          <tr class="${isQualifier ? 'bg-emerald-50/40' : 'bg-white'} hover:bg-slate-50 transition">
+            <td class="py-3 px-4 font-mono font-bold">
+              <span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs ${isQualifier ? 'bg-turf-700 text-white' : 'bg-slate-200 text-slate-700'}">
+                ${idx + 1}
+              </span>
+            </td>
+            <td class="py-3 px-4">
+              <div class="font-bold text-slate-900">${s.team.name}</div>
+              <div class="text-[11px] text-slate-500">Capt: ${s.team.captain}</div>
+            </td>
+            <td class="py-3 px-3 text-center font-mono font-semibold">${s.played}</td>
+            <td class="py-3 px-3 text-center font-mono font-semibold text-turf-700">${s.won}</td>
+            <td class="py-3 px-3 text-center font-mono font-semibold text-leather-600">${s.lost}</td>
+            <td class="py-3 px-3 text-center font-mono font-semibold text-slate-600">${s.tied}</td>
+            <td class="py-3 px-3 text-center font-mono text-base font-extrabold text-trophy-700">${s.points}</td>
+            <td class="py-3 px-4 text-right font-mono font-bold ${s.nrr >= 0 ? 'text-turf-700' : 'text-leather-600'}">
+              ${s.nrr >= 0 ? '+' : ''}${s.nrr.toFixed(3)}
+            </td>
+            <td class="py-3 px-4 text-center space-x-1">${formBadges || '<span class="text-xs text-slate-400">-</span>'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderFinaleCard(standings) {
+      const finalMatch = window.state.matches[6];
+      if (!finalMatch) return;
+
+      // Auto-seed top 2 if final is still upcoming and not manually overridden
+      if (finalMatch.status === 'upcoming' && !finalMatch.manualTeams && standings.length >= 2) {
+        finalMatch.team1Id = standings[0].team.id;
+        finalMatch.team2Id = standings[1].team.id;
+        finalMatch.innings[0].battingTeamId = standings[0].team.id;
+        finalMatch.innings[0].bowlingTeamId = standings[1].team.id;
+        finalMatch.innings[1].battingTeamId = standings[1].team.id;
+        finalMatch.innings[1].bowlingTeamId = standings[0].team.id;
+      }
+
+      const t1 = getTeamById(finalMatch.innings[0].battingTeamId);
+      const t2 = getTeamById(finalMatch.innings[1].battingTeamId);
+      const box = document.getElementById('finale-matchup-box');
+      const badge = document.getElementById('final-status-badge');
+      const cta = document.getElementById('finale-cta-text');
+
+      if (badge) {
+        badge.textContent = finalMatch.status === 'completed' ? 'Completed' : finalMatch.status === 'live' ? 'LIVE' : 'Upcoming';
+      }
+      if (cta) {
+        cta.textContent = finalMatch.status === 'completed' ? 'View Finale Scorecard' : 'Score Grand Finale';
+      }
+      if (box) {
+        box.innerHTML = `
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-trophy-700">#1 Seed / 1st Inn</span>
+              <div class="font-display text-lg font-bold text-slate-900">${t1.name}</div>
+            </div>
+            <div class="font-mono text-lg font-bold text-slate-900">
+              ${finalMatch.innings[0].runs}/${finalMatch.innings[0].wickets} <span class="text-xs text-slate-500">(${finalMatch.innings[0].overs})</span>
+            </div>
+          </div>
+          <div class="border-t border-dashed border-slate-200 my-1"></div>
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-turf-700">#2 Seed / 2nd Inn</span>
+              <div class="font-display text-lg font-bold text-slate-900">${t2.name}</div>
+            </div>
+            <div class="font-mono text-lg font-bold text-slate-900">
+              ${finalMatch.innings[1].runs}/${finalMatch.innings[1].wickets} <span class="text-xs text-slate-500">(${finalMatch.innings[1].overs})</span>
+            </div>
+          </div>
+          <div class="pt-2 text-xs font-bold text-center text-trophy-700 bg-amber-50 rounded-lg py-1.5 px-2">
+            ${getMatchResultText(finalMatch)}
+          </div>
+        `;
+      }
+    }
+
+    function renderMatchesGrid() {
+      const grid = document.getElementById('matches-grid');
+      if (!grid) return;
+
+      grid.innerHTML = window.state.matches.map((m, idx) => {
+        const inn1 = m.innings[0];
+        const inn2 = m.innings[1];
+        const t1 = getTeamById(inn1.battingTeamId);
+        const t2 = getTeamById(inn2.battingTeamId);
+
+        const statusBadge = m.status === 'live'
+          ? '<span class="px-2 py-0.5 rounded bg-leather-600 text-white text-[10px] font-bold uppercase animate-pulse">LIVE</span>'
+          : m.status === 'completed'
+          ? '<span class="px-2 py-0.5 rounded bg-turf-100 text-turf-700 text-[10px] font-bold uppercase">Completed</span>'
+          : m.status === 'tied'
+          ? '<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">Tied</span>'
+          : `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold uppercase">${m.timeSlot || 'Upcoming'}</span>`;
+
+        return `
+          <div onclick="openMatchScorer(${idx})" class="card-stadium rounded-2xl p-4 cursor-pointer hover:border-turf-600 transition flex flex-col justify-between ${m.stage === 'final' ? 'border-2 border-trophy-500/60 bg-amber-50/20' : ''}">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="font-display text-xs font-bold uppercase tracking-wider ${m.stage === 'final' ? 'text-trophy-700' : 'text-slate-500'}">${m.label}</span>
+                ${statusBadge}
+              </div>
+
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full" style="background:${t1.color}"></span>
+                    <span class="font-bold text-sm text-slate-900">${t1.name}</span>
+                  </div>
+                  <span class="font-mono text-sm font-bold text-slate-900">${inn1.runs}/${inn1.wickets} <span class="text-xs font-normal text-slate-500">(${inn1.overs} ov)</span></span>
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full" style="background:${t2.color}"></span>
+                    <span class="font-bold text-sm text-slate-900">${t2.name}</span>
+                  </div>
+                  <span class="font-mono text-sm font-bold text-slate-900">${inn2.runs}/${inn2.wickets} <span class="text-xs font-normal text-slate-500">(${inn2.overs} ov)</span></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-4 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+              <span class="font-semibold ${m.status === 'completed' ? 'text-turf-700' : 'text-slate-600'} truncate">${getMatchResultText(m)}</span>
+              <span class="text-turf-700 font-bold flex-shrink-0 ml-2">Score →</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderAnalyticsAndCaps() {
+      const barsEl = document.getElementById('infographic-bars');
+      const orangeLeaderEl = document.getElementById('orange-cap-leader');
+      const orangeRunnersEl = document.getElementById('orange-cap-runners');
+      const purpleLeaderEl = document.getElementById('purple-cap-leader');
+      const purpleRunnersEl = document.getElementById('purple-cap-runners');
+
+      const teamStats = {};
+      window.state.teams.forEach(t => {
+        teamStats[t.id] = { team: t, runs: 0, balls: 0, fours: 0, sixes: 0 };
+      });
+
+      const batterMap = {};
+      const bowlerMap = {};
+
+      window.state.matches.forEach(m => {
+        m.innings.forEach(inn => {
+          const ts = teamStats[inn.battingTeamId];
+          if (ts) {
+            ts.runs += Number(inn.runs) || 0;
+            ts.balls += oversToBalls(inn.overs);
+          }
+
+          (inn.batters || []).forEach(b => {
+            const name = (b.name || '').trim();
+            if (!name) return;
+            const key = `${name.toLowerCase()}__${inn.battingTeamId}`;
+            if (!batterMap[key]) {
+              batterMap[key] = { name, teamId: inn.battingTeamId, runs: 0, balls: 0, fours: 0, sixes: 0 };
+            }
+            batterMap[key].runs += Number(b.runs) || 0;
+            batterMap[key].balls += Number(b.balls) || 0;
+            batterMap[key].fours += Number(b.fours) || 0;
+            batterMap[key].sixes += Number(b.sixes) || 0;
+            if (ts) {
+              ts.fours += Number(b.fours) || 0;
+              ts.sixes += Number(b.sixes) || 0;
+            }
+          });
+
+          (inn.bowlers || []).forEach(bw => {
+            const name = (bw.name || '').trim();
+            if (!name) return;
+            const key = `${name.toLowerCase()}__${inn.bowlingTeamId}`;
+            if (!bowlerMap[key]) {
+              bowlerMap[key] = { name, teamId: inn.bowlingTeamId, wickets: 0, runs: 0, balls: 0 };
+            }
+            bowlerMap[key].wickets += Number(bw.wickets) || 0;
+            bowlerMap[key].runs += Number(bw.runs) || 0;
+            bowlerMap[key].balls += oversToBalls(bw.overs);
+          });
+        });
+      });
+
+      if (barsEl) {
+        const items = Object.values(teamStats);
+        const maxRuns = Math.max(1, ...items.map(i => i.runs));
+        barsEl.innerHTML = items.map(i => {
+          const crr = i.balls > 0 ? (i.runs / ballsToDecimalOvers(i.balls)).toFixed(2) : '0.00';
+          const pct = Math.min(100, Math.round((i.runs / maxRuns) * 100));
+          return `
+            <div>
+              <div class="flex items-center justify-between text-xs font-bold mb-1">
+                <span class="text-slate-800">${i.team.name}</span>
+                <span class="font-mono text-slate-600">${i.runs} Runs • CRR ${crr} (${i.fours}×4s, ${i.sixes}×6s)</span>
+              </div>
+              <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
+                <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${i.team.color}"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      const topBatters = Object.values(batterMap).sort((a, b) => b.runs - a.runs || a.balls - b.balls);
+      if (orangeLeaderEl && orangeRunnersEl) {
+        if (topBatters.length === 0) {
+          orangeLeaderEl.innerHTML = `<div class="text-sm font-bold text-slate-500">No batting scores logged yet</div><div class="text-xs text-slate-400">Open any match scorecard to add batters</div>`;
+          orangeRunnersEl.innerHTML = '';
+        } else {
+          const top = topBatters[0];
+          const team = getTeamById(top.teamId);
+          orangeLeaderEl.innerHTML = `
+            <div class="font-display text-2xl font-bold text-slate-900">${top.name}</div>
+            <div class="text-xs font-semibold text-orange-700">${team.name}</div>
+            <div class="mt-2 font-mono text-xl font-extrabold text-orange-600">${top.runs} Runs <span class="text-xs font-normal text-slate-600">(${top.balls}b • ${top.fours}×4, ${top.sixes}×6)</span></div>
+          `;
+          orangeRunnersEl.innerHTML = topBatters.slice(1, 3).map((b, i) => `
+            <div class="flex justify-between text-slate-700">
+              <span>${i + 2}. ${b.name}</span>
+              <span class="font-mono font-bold">${b.runs} (${b.balls})</span>
+            </div>
+          `).join('');
+        }
+      }
+
+      const topBowlers = Object.values(bowlerMap).sort((a, b) => b.wickets - a.wickets || a.runs - b.runs);
+      if (purpleLeaderEl && purpleRunnersEl) {
+        if (topBowlers.length === 0) {
+          purpleLeaderEl.innerHTML = `<div class="text-sm font-bold text-slate-500">No bowling figures logged yet</div><div class="text-xs text-slate-400">Open any match scorecard to add bowlers</div>`;
+          purpleRunnersEl.innerHTML = '';
+        } else {
+          const top = topBowlers[0];
+          const team = getTeamById(top.teamId);
+          const econ = top.balls > 0 ? (top.runs / ballsToDecimalOvers(top.balls)).toFixed(2) : '0.00';
+          purpleLeaderEl.innerHTML = `
+            <div class="font-display text-2xl font-bold text-slate-900">${top.name}</div>
+            <div class="text-xs font-semibold text-purple-700">${team.name}</div>
+            <div class="mt-2 font-mono text-xl font-extrabold text-purple-700">${top.wickets} Wickets <span class="text-xs font-normal text-slate-600">(${top.runs} runs • Econ ${econ})</span></div>
+          `;
+          purpleRunnersEl.innerHTML = topBowlers.slice(1, 3).map((bw, i) => `
+            <div class="flex justify-between text-slate-700">
+              <span>${i + 2}. ${bw.name}</span>
+              <span class="font-mono font-bold">${bw.wickets}W (${bw.runs}R)</span>
+            </div>
+          `).join('');
+        }
+      }
+    }
+
+    function renderAll() {
+      const titleInput = document.getElementById('tournament-title-input');
+      const venueInput = document.getElementById('tournament-venue-input');
+      const oversInput = document.getElementById('tournament-overs-input');
+      if (titleInput && document.activeElement !== titleInput) titleInput.value = window.state.title || 'L&T CHAMPIONS TROPHY 2026';
+      if (venueInput && document.activeElement !== venueInput) venueInput.value = window.state.venue || 'L&T Turf Arena • Main Cricket Ground';
+      if (oversInput && document.activeElement !== oversInput) oversInput.value = window.state.maxOvers || 8;
+
+      const standings = calculateStandings();
+      renderKPIs(standings);
+      renderTeams();
+      renderPointsTable(standings);
+      renderFinaleCard(standings);
+      renderMatchesGrid();
+      renderAnalyticsAndCaps();
+    }
+    window.renderAll = renderAll;
+
+    // =========================================================================
+    // INTERACTIVE MATCH SCORER MODAL CONTROLS
+    // =========================================================================
+    function openMatchScorer(matchIdx) {
+      activeMatchIndex = matchIdx;
+      activeInningsIndex = 0;
+      const modal = document.getElementById('scorer-modal');
+      if (!modal) return;
+      modal.classList.remove('hidden');
+      renderScorerModal();
+    }
+
+    function closeMatchScorer() {
+      const modal = document.getElementById('scorer-modal');
+      if (modal) modal.classList.add('hidden');
+      renderAll();
+    }
+
+    function switchInningsTab(innIdx) {
+      activeInningsIndex = innIdx;
+      renderScorerModal();
+    }
+
+    function swapInningsOrder() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const temp = m.innings[0];
+      m.innings[0] = m.innings[1];
+      m.innings[1] = temp;
+      saveState();
+      renderScorerModal();
+      renderAll();
+      showToast('Swapped 1st & 2nd innings batting teams');
+    }
+
+    function overrideFinalTeams() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m || m.stage !== 'final') return;
+      const t1 = document.getElementById('final-team1-select').value;
+      const t2 = document.getElementById('final-team2-select').value;
+      m.manualTeams = true;
+      m.team1Id = t1;
+      m.team2Id = t2;
+      m.innings[0].battingTeamId = t1;
+      m.innings[0].bowlingTeamId = t2;
+      m.innings[1].battingTeamId = t2;
+      m.innings[1].bowlingTeamId = t1;
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function updateMatchMetaFromModal() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      m.status = document.getElementById('modal-match-status').value;
+      m.tossNote = document.getElementById('modal-toss-note').value;
+      m.motm = document.getElementById('modal-motm-input').value;
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function applyDirectScore() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      inn.runs = Math.max(0, parseInt(document.getElementById('direct-runs').value, 10) || 0);
+      inn.wickets = Math.min(10, Math.max(0, parseInt(document.getElementById('direct-wickets').value, 10) || 0));
+      inn.overs = Math.max(0, parseFloat(document.getElementById('direct-overs').value) || 0);
+      inn.allOut = document.getElementById('direct-allout').checked;
+      if (m.status === 'upcoming' && (inn.runs > 0 || inn.overs > 0 || inn.wickets > 0)) {
+        m.status = 'live';
+      }
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function recordBall(runs, type) {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.ballsLog)) inn.ballsLog = [];
+
+      const isLegal = type === 'legal' || type === 'wicket';
+      const currentBalls = oversToBalls(inn.overs);
+      const nextBalls = isLegal ? currentBalls + 1 : currentBalls;
+
+      inn.runs = (Number(inn.runs) || 0) + runs;
+      if (type === 'wicket') {
+        inn.wickets = Math.min(10, (Number(inn.wickets) || 0) + 1);
+      }
+      inn.overs = ballsToOvers(nextBalls);
+
+      const label = type === 'wicket' ? 'W' : type === 'wide' ? 'WD' : type === 'noball' ? 'NB' : String(runs);
+      inn.ballsLog.push({ runs, type, label });
+
+      if (m.status === 'upcoming') m.status = 'live';
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function undoLastBall() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.ballsLog) || inn.ballsLog.length === 0) {
+        showToast('No logged ball to undo');
+        return;
+      }
+      const last = inn.ballsLog.pop();
+      const isLegal = last.type === 'legal' || last.type === 'wicket';
+      inn.runs = Math.max(0, (Number(inn.runs) || 0) - (last.runs || 0));
+      if (last.type === 'wicket') {
+        inn.wickets = Math.max(0, (Number(inn.wickets) || 0) - 1);
+      }
+      if (isLegal) {
+        const prevBalls = Math.max(0, oversToBalls(inn.overs) - 1);
+        inn.overs = ballsToOvers(prevBalls);
+      }
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function clearBallLog() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      m.innings[activeInningsIndex].ballsLog = [];
+      saveState();
+      renderScorerModal();
+      showToast('Ball timeline cleared');
+    }
+
+    function addBatterRow() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.batters)) inn.batters = [];
+      inn.batters.push({ name: '', runs: 0, balls: 0, fours: 0, sixes: 0 });
+      saveState();
+      renderScorerModal();
+    }
+
+    function updateBatterRow(rowIdx, field, val) {
+      const inn = window.state.matches[activeMatchIndex].innings[activeInningsIndex];
+      if (!inn || !inn.batters[rowIdx]) return;
+      inn.batters[rowIdx][field] = field === 'name' ? val : Math.max(0, parseInt(val, 10) || 0);
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function removeBatterRow(rowIdx) {
+      const inn = window.state.matches[activeMatchIndex].innings[activeInningsIndex];
+      if (!inn) return;
+      inn.batters.splice(rowIdx, 1);
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function addBowlerRow() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      if (!Array.isArray(inn.bowlers)) inn.bowlers = [];
+      inn.bowlers.push({ name: '', overs: 0, runs: 0, wickets: 0 });
+      saveState();
+      renderScorerModal();
+    }
+
+    function updateBowlerRow(rowIdx, field, val) {
+      const inn = window.state.matches[activeMatchIndex].innings[activeInningsIndex];
+      if (!inn || !inn.bowlers[rowIdx]) return;
+      if (field === 'name') {
+        inn.bowlers[rowIdx].name = val;
+      } else if (field === 'overs') {
+        inn.bowlers[rowIdx].overs = Math.max(0, parseFloat(val) || 0);
+      } else {
+        inn.bowlers[rowIdx][field] = Math.max(0, parseInt(val, 10) || 0);
+      }
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function removeBowlerRow(rowIdx) {
+      const inn = window.state.matches[activeMatchIndex].innings[activeInningsIndex];
+      if (!inn) return;
+      inn.bowlers.splice(rowIdx, 1);
+      saveState();
+      renderScorerModal();
+      renderAll();
+    }
+
+    function markMatchCompleted() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      m.status = m.innings[0].runs === m.innings[1].runs ? 'tied' : 'completed';
+      saveState();
+      renderScorerModal();
+      renderAll();
+      showToast('Match result finalized & Points Table updated!');
+    }
+
+    function renderScorerModal() {
+      const m = window.state.matches[activeMatchIndex];
+      if (!m) return;
+      const inn = m.innings[activeInningsIndex];
+      const t1 = getTeamById(m.innings[0].battingTeamId);
+      const t2 = getTeamById(m.innings[1].battingTeamId);
+      const batTeam = getTeamById(inn.battingTeamId);
+      const maxOvers = parseFloat(window.state.maxOvers) || 8;
+
+      document.getElementById('modal-match-badge').textContent = `Match #${m.id}`;
+      document.getElementById('modal-match-title').textContent = `${t1.name} vs ${t2.name}`;
+      document.getElementById('modal-match-status').value = m.status;
+      document.getElementById('modal-toss-note').value = m.tossNote || '';
+      document.getElementById('modal-motm-input').value = m.motm || '';
+
+      const finalOverride = document.getElementById('final-team-override');
+      if (m.stage === 'final') {
+        finalOverride.classList.remove('hidden');
+        finalOverride.classList.add('flex');
+        const opts = window.state.teams.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+        const s1 = document.getElementById('final-team1-select');
+        const s2 = document.getElementById('final-team2-select');
+        s1.innerHTML = opts;
+        s2.innerHTML = opts;
+        s1.value = m.innings[0].battingTeamId;
+        s2.value = m.innings[1].battingTeamId;
+      } else {
+        finalOverride.classList.add('hidden');
+        finalOverride.classList.remove('flex');
+      }
+
+      const tab1 = document.getElementById('tab-inn-1');
+      const tab2 = document.getElementById('tab-inn-2');
+      tab1.textContent = `1st Inn: ${t1.short}`;
+      tab2.textContent = `2nd Inn: ${t2.short}`;
+      if (activeInningsIndex === 0) {
+        tab1.className = 'px-4 py-2.5 rounded-t-xl font-display uppercase tracking-wider text-sm font-bold border-t border-x border-slate-300 bg-white text-turf-700';
+        tab2.className = 'px-4 py-2.5 rounded-t-xl font-display uppercase tracking-wider text-sm font-bold border-t border-x border-transparent text-slate-500 hover:text-slate-900';
+      } else {
+        tab2.className = 'px-4 py-2.5 rounded-t-xl font-display uppercase tracking-wider text-sm font-bold border-t border-x border-slate-300 bg-white text-turf-700';
+        tab1.className = 'px-4 py-2.5 rounded-t-xl font-display uppercase tracking-wider text-sm font-bold border-t border-x border-transparent text-slate-500 hover:text-slate-900';
+      }
+
+      document.getElementById('inn-batting-label').textContent = `BATTING: ${batTeam.name.toUpperCase()}`;
+      document.getElementById('inn-led-score').textContent = `${inn.runs}/${inn.wickets}`;
+      document.getElementById('inn-led-overs').textContent = `(${inn.overs} / ${maxOvers} Ov)`;
+
+      const balls = oversToBalls(inn.overs);
+      const crr = balls > 0 ? (inn.runs / ballsToDecimalOvers(balls)).toFixed(2) : '0.00';
+      document.getElementById('inn-crr').textContent = `CRR: ${crr}`;
+
+      const rrrEl = document.getElementById('inn-rrr');
+      const targetEl = document.getElementById('inn-target-info');
+      if (activeInningsIndex === 1) {
+        const target = (Number(m.innings[0].runs) || 0) + 1;
+        const runsNeeded = Math.max(0, target - (Number(inn.runs) || 0));
+        const ballsLeft = Math.max(0, Math.round(maxOvers * 6) - balls);
+        const rrr = ballsLeft > 0 ? (runsNeeded / ballsToDecimalOvers(ballsLeft)).toFixed(2) : '0.00';
+        targetEl.textContent = `Target: ${target} (Need ${runsNeeded} off ${ballsLeft}b)`;
+        rrrEl.textContent = `RRR: ${rrr}`;
+        targetEl.classList.remove('hidden');
+        rrrEl.classList.remove('hidden');
+      } else {
+        targetEl.classList.add('hidden');
+        rrrEl.classList.add('hidden');
+      }
+
+      document.getElementById('direct-runs').value = inn.runs;
+      document.getElementById('direct-wickets').value = inn.wickets;
+      document.getElementById('direct-overs').value = inn.overs;
+      document.getElementById('direct-allout').checked = !!inn.allOut;
+
+      const strip = document.getElementById('ball-timeline-strip');
+      if (!inn.ballsLog || inn.ballsLog.length === 0) {
+        strip.innerHTML = '<span class="text-xs text-slate-400 italic">Tap ball buttons above to log over-by-over events...</span>';
+      } else {
+        strip.innerHTML = inn.ballsLog.slice(-18).map(b => {
+          const cls = b.type === 'wicket' ? 'bg-leather-600 text-white'
+            : b.runs === 6 ? 'bg-trophy-600 text-white'
+            : b.runs === 4 ? 'bg-turf-600 text-white'
+            : (b.type === 'wide' || b.type === 'noball') ? 'bg-sky-100 text-sky-800 border border-sky-300'
+            : 'bg-slate-100 text-slate-800 border border-slate-300';
+          return `<span class="w-7 h-7 rounded-full inline-flex items-center justify-center font-mono text-xs font-bold flex-shrink-0 ${cls}">${b.label}</span>`;
+        }).join('');
+      }
+
+      const batBody = document.getElementById('batting-card-body');
+      batBody.innerHTML = (inn.batters || []).map((b, i) => {
+        const sr = b.balls > 0 ? ((b.runs / b.balls) * 100).toFixed(1) : '0.0';
+        return `
+          <tr>
+            <td class="py-1.5 px-3"><input type="text" value="${(b.name || '').replace(/"/g, '&quot;')}" placeholder="Batter name" onchange="updateBatterRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${b.runs}" onchange="updateBatterRow(${i}, 'runs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono font-bold" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${b.balls}" onchange="updateBatterRow(${i}, 'balls', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${b.fours}" onchange="updateBatterRow(${i}, 'fours', this.value)" class="w-10 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${b.sixes}" onchange="updateBatterRow(${i}, 'sixes', this.value)" class="w-10 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
+            <td class="py-1.5 px-2 text-right font-mono text-slate-600">${sr}</td>
+            <td class="py-1.5 px-2 text-center"><button onclick="removeBatterRow(${i})" class="text-slate-400 hover:text-leather-600 font-bold">×</button></td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="7" class="py-3 px-3 text-center text-slate-400">Click "+ Add Batter" to record individual runs</td></tr>';
+
+      const bowlBody = document.getElementById('bowling-card-body');
+      bowlBody.innerHTML = (inn.bowlers || []).map((bw, i) => {
+        const bBalls = oversToBalls(bw.overs);
+        const econ = bBalls > 0 ? (bw.runs / ballsToDecimalOvers(bBalls)).toFixed(2) : '0.00';
+        return `
+          <tr>
+            <td class="py-1.5 px-3"><input type="text" value="${(bw.name || '').replace(/"/g, '&quot;')}" placeholder="Bowler name" onchange="updateBowlerRow(${i}, 'name', this.value)" class="w-full bg-slate-50 border border-slate-200 rounded px-2 py-1 font-semibold" /></td>
+            <td class="py-1.5 px-1"><input type="text" value="${bw.overs}" onchange="updateBowlerRow(${i}, 'overs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${bw.runs}" onchange="updateBowlerRow(${i}, 'runs', this.value)" class="w-12 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono" /></td>
+            <td class="py-1.5 px-1"><input type="number" min="0" value="${bw.wickets}" onchange="updateBowlerRow(${i}, 'wickets', this.value)" class="w-10 text-center bg-slate-50 border border-slate-200 rounded py-1 font-mono font-bold text-purple-700" /></td>
+            <td class="py-1.5 px-2 text-right font-mono text-slate-600">${econ}</td>
+            <td class="py-1.5 px-2 text-center"><button onclick="removeBowlerRow(${i})" class="text-slate-400 hover:text-leather-600 font-bold">×</button></td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="6" class="py-3 px-3 text-center text-slate-400">Click "+ Add Bowler" to record wickets & economy</td></tr>';
+
+      document.getElementById('modal-result-preview').textContent = `Status: ${getMatchResultText(m)}`;
+    }
+    window.renderScorerModal = renderScorerModal;
 
     function exportTournamentCSV() {
       const standings = calculateStandings();
